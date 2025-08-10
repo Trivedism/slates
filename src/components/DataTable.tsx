@@ -18,11 +18,12 @@ interface DataTableProps {
   onCellChange: (rowId: string, columnId: string, value: string) => void
   onRowSelect: (rowId: string, selected: boolean) => void
   onSelectAllRows: (selected: boolean) => void
-  onAddColumn: () => void
+  onAddColumn: () => string // Return the new column ID
   onAddRow: () => void
   selectedCell: string | null
   onCellSelect: (cellId: string) => void
   onColumnNameChange: (columnId: string, newName: string) => void
+  isRunning?: boolean
 }
 
 const getDataTypeIcon = (dataType: string) => {
@@ -68,7 +69,8 @@ export default function DataTable({
   onAddRow,
   selectedCell,
   onCellSelect,
-  onColumnNameChange
+  onColumnNameChange,
+  isRunning = false
 }: DataTableProps) {
   const [editingCell, setEditingCell] = useState<string | null>(null)
   const [editingValue, setEditingValue] = useState('')
@@ -91,9 +93,7 @@ export default function DataTable({
   const handleCellClick = (rowId: string, columnId: string) => {
     const cellId = `${rowId}-${columnId}`
     onCellSelect(cellId)
-    setEditingCell(cellId)
-    const cell = table.rows[rowId]?.find(c => c.id === columnId)
-    setEditingValue(cell?.value || '')
+    // Don't start editing on single click, just select
   }
 
   const handleCellDoubleClick = (rowId: string, columnId: string) => {
@@ -129,7 +129,13 @@ export default function DataTable({
   }
 
   const handleColumnNameChange = (columnId: string, newName: string) => {
-    onColumnNameChange(columnId, newName)
+    // If name is empty, use a numbered column name
+    let finalName = newName.trim()
+    if (!finalName && table) {
+      const columnNumber = table.columns.length
+      finalName = `Column ${columnNumber}`
+    }
+    onColumnNameChange(columnId, finalName || 'Column 1')
     setEditingColumn(null)
     setEditingColumnName('')
   }
@@ -144,49 +150,146 @@ export default function DataTable({
     }
   }
 
+  // Calculate optimal cell width based on content
+  const calculateCellWidth = (column: Column, rowIds: string[]): number => {
+    if (!table) return column.width || 200
+
+    // Base width for column header
+    let maxWidth = Math.max(column.name.length * 10 + 60, 150)
+
+    // Check content width for all rows in this column
+    rowIds.forEach(rowId => {
+      const cell = table.rows[rowId]?.find(c => c.id === column.id)
+      if (cell?.value) {
+        // For longer text, calculate based on wrapped text (assume ~50 chars per line)
+        const textLength = cell.value.length
+        let contentWidth
+        
+        if (textLength > 50) {
+          // For long text, use a wider base width but don't make it too extreme
+          contentWidth = Math.min(textLength * 8, 500) + 40
+        } else {
+          // For short text, calculate normally
+          contentWidth = textLength * 9 + 40
+        }
+        
+        maxWidth = Math.max(maxWidth, contentWidth)
+      }
+    })
+
+    // Increase maximum width limit for better text display
+    return Math.min(maxWidth, 600)
+  }
+
+  // Get dynamic column width
+  const getColumnWidth = (column: Column): number => {
+    if (!table) return column.width || 200
+    
+    const rowIds = Object.keys(table.rows)
+    
+    // If running AI generation, use auto-calculated width
+    if (isRunning) {
+      return calculateCellWidth(column, rowIds)
+    }
+    
+    // Otherwise use stored width or calculate if not set
+    return column.width || calculateCellWidth(column, rowIds)
+  }
+
+  const renderTextWithReferences = (text: string, references?: string[]) => {
+    if (!references || references.length === 0) {
+      return <span>{text}</span>
+    }
+
+    // Split text by reference pattern for standalone numbers
+    const parts = text.split(/(\b\d+\b)/g)
+    
+    return (
+      <span>
+        {parts.map((part, index) => {
+          const refMatch = part.match(/^(\d+)$/)
+          if (refMatch) {
+            const refNumber = parseInt(refMatch[1]) - 1 // Convert to 0-based index
+            const url = references[refNumber]
+            
+            if (url) {
+              return (
+                <button
+                  key={index}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    window.open(url, '_blank', 'noopener,noreferrer')
+                  }}
+                  className="bg-green-100 text-green-800 hover:bg-green-200 cursor-pointer transition-colors inline-flex items-center mx-0.5 px-1 py-0.5 rounded text-xs"
+                  title={`Open: ${url}`}
+                >
+                  {part}
+                </button>
+              )
+            }
+          }
+          return <span key={index}>{part}</span>
+        })}
+      </span>
+    )
+  }
+
   const renderCell = (rowId: string, column: Column, rowIndex: number) => {
     const cell = table.rows[rowId]?.find(c => c.id === column.id)
     const cellId = `${rowId}-${column.id}`
     const isSelected = selectedCell === cellId
     const isEditing = editingCell === cellId
     const displayValue = formatCellValue(cell || { id: column.id, value: '', isEditing: false }, column)
+    const cellWidth = getColumnWidth(column)
 
     return (
       <div
         key={column.id}
         className={cn(
-          'border-r border-border px-3 py-2 text-sm relative min-w-0',
+          'border-r border-border text-sm relative min-w-0 transition-all duration-300',
           isSelected && 'bg-primary/10 border-primary',
-          isEditing && 'bg-background'
+          isEditing && 'bg-background',
+          displayValue.length > 30 ? 'min-h-[60px]' : 'min-h-[40px]',
+          !isEditing && 'cursor-pointer hover:bg-accent/30'
         )}
-        style={{ width: column.width || 200 }}
+        style={{ width: cellWidth, minWidth: cellWidth }}
+        onClick={() => !isEditing && handleCellDoubleClick(rowId, column.id)}
+        onDoubleClick={() => handleCellDoubleClick(rowId, column.id)}
       >
-        {isEditing ? (
-          <input
-            type="text"
-            value={editingValue}
-            onChange={(e) => setEditingValue(e.target.value)}
-            onKeyDown={(e) => handleKeyDown(e, rowId, column.id)}
-            onBlur={() => handleCellChange(rowId, column.id, editingValue)}
-            className="w-full bg-transparent border-none outline-none text-sm"
-            autoFocus
-          />
-        ) : (
-          <div
-            className="cursor-pointer hover:bg-accent/50 rounded px-1 py-0.5 -mx-1 -my-0.5"
-            onClick={() => handleCellClick(rowId, column.id)}
-            onDoubleClick={() => handleCellDoubleClick(rowId, column.id)}
-          >
-            <div className="flex items-center space-x-1">
-              <span className="truncate">{displayValue}</span>
+        <div className="px-3 py-2 h-full w-full">
+          {isEditing ? (
+            <input
+              type="text"
+              value={editingValue}
+              onChange={(e) => setEditingValue(e.target.value)}
+              onKeyDown={(e) => handleKeyDown(e, rowId, column.id)}
+              onBlur={() => handleCellChange(rowId, column.id, editingValue)}
+              className="w-full h-full bg-transparent border-none outline-none text-sm"
+              autoFocus
+            />
+          ) : (
+                                      <div className="flex items-start space-x-1">
+              <span className={cn(
+                "flex-1 leading-relaxed",
+                displayValue.length > 30 ? "whitespace-normal break-words" : "whitespace-nowrap"
+              )}>
+                {renderTextWithReferences(displayValue, cell?.references)}
+              </span>
               {cell?.source && (
-                <span className="text-xs bg-green-100 text-green-800 rounded px-1 py-0.5">
+                <span className={cn(
+                  "text-xs rounded px-1 py-0.5 flex-shrink-0",
+                  cell.source === 'AI' 
+                    ? "bg-blue-100 text-blue-800" 
+                    : cell.source === 'Error'
+                    ? "bg-red-100 text-red-800"
+                    : "bg-green-100 text-green-800"
+                )}>
                   {cell.source}
                 </span>
               )}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     )
   }
@@ -213,12 +316,14 @@ export default function DataTable({
           </div>
 
           {/* Column headers */}
-          {table.columns.map((column) => (
-            <div
-              key={column.id}
-              className="border-r border-border px-3 py-2 text-sm font-medium bg-muted flex items-center space-x-2 group"
-              style={{ width: column.width || 200 }}
-            >
+          {table.columns.map((column) => {
+            const columnWidth = getColumnWidth(column)
+            return (
+              <div
+                key={column.id}
+                className="border-r border-border px-3 py-2 text-sm font-medium bg-muted flex items-center space-x-2 group transition-all duration-300"
+                style={{ width: columnWidth, minWidth: columnWidth }}
+              >
               <div className="flex items-center space-x-1">
                 {getDataTypeIcon(column.dataType)}
                 {editingColumn === column.id ? (
@@ -237,24 +342,39 @@ export default function DataTable({
                     onClick={() => handleColumnNameClick(column.id)}
                     title="Click to edit column name"
                   >
-                    {column.name}
+                    {column.name || `Column ${table?.columns.findIndex(col => col.id === column.id) + 1 || 1}`}
                   </span>
                 )}
+                              </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
 
           {/* Add column buttons */}
           <div className="flex">
             <button
-              onClick={onAddColumn}
+              onClick={() => {
+                const newColumnId = onAddColumn()
+                // Start editing the new column immediately with empty text
+                setTimeout(() => {
+                  setEditingColumn(newColumnId)
+                  setEditingColumnName('')
+                }, 100)
+              }}
               className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent flex items-center space-x-1"
             >
               <Plus className="w-3 h-3" />
               <span>Add Column</span>
             </button>
             <button
-              onClick={onAddColumn}
+              onClick={() => {
+                const newColumnId = onAddColumn()
+                // Start editing the new column immediately with empty text
+                setTimeout(() => {
+                  setEditingColumn(newColumnId)
+                  setEditingColumnName('')
+                }, 100)
+              }}
               className="px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent flex items-center space-x-1"
             >
               <Plus className="w-3 h-3" />
@@ -288,7 +408,7 @@ export default function DataTable({
                       )}
                     </button>
                     <span className="text-xs text-muted-foreground">
-                      {rowIndex + 22}
+                      {rowIndex + 1}
                     </span>
                   </div>
                 </div>

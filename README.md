@@ -12,7 +12,7 @@ A modern, web-based table management application built with React, TypeScript, a
 - **Source Tracking**: Track data sources with numbered indicators
 - **Modern UI**: Clean, professional interface with dark/light theme support
 - **Responsive Design**: Works on desktop and tablet devices
-- **Table Operations**: Run tables, schedule operations, and manage data
+- **Table Operations**: Run tables with AI-powered data generation, schedule operations, and manage data
 
 ## Getting Started
 
@@ -57,7 +57,7 @@ npm run dev
 - **Edit Column Names**: Click on any column header to edit the column name in place
 - **Add Columns**: Click "Add Column" button to add new columns
 - **Add Rows**: Click "Add Rows" button to add new data rows
-- **Run Table**: Click the green "Run Table" button to execute table operations
+- **Run Table**: Click the green "Run Table" button to generate AI-powered responses for each row using the first column as context and column names as questions
 
 ### Data Types
 
@@ -71,7 +71,10 @@ The application supports different data types with appropriate formatting:
 
 ### Source Tracking
 
-- Data sources are indicated with small numbered badges (e.g., "1", "2", "3")
+- Data sources are indicated with small colored badges
+- **Green badges**: Original data sources (e.g., "1", "2", "3")
+- **Blue badges**: AI-generated responses (marked as "AI")
+- **Red badges**: Error responses (marked as "Error")
 - These help track where data comes from and maintain data lineage
 
 ## Project Structure
@@ -127,6 +130,32 @@ The application comes with sample data showing:
 - Revenue data with source tracking
 
 This demonstrates the various data types and features available in the application.
+
+## AI Integration
+
+The "Run Table" feature integrates with AI to automatically populate table data:
+
+### How it works:
+1. **Context**: Uses the first column (Company names) as context for each row
+2. **Questions**: Uses each column name as the question to ask the AI
+3. **Processing**: Generates responses for each cell in parallel with progress tracking
+4. **Results**: Populates cells with AI-generated responses marked with "AI" badges
+
+### Example:
+- **Context**: "AGC" (from first column)
+- **Question**: "Manufacturing Capacity Utilization" (column name)
+- **AI Response**: "99" (with blue "AI" badge)
+
+### Setup for Production:
+To use real ChatGPT API:
+1. Copy `env.example` to `.env.local`
+2. Replace `your_openai_api_key_here` with your actual OpenAI API key
+3. The real API implementation is already active in `src/services/chatgpt.ts`
+
+**Example `.env.local` file:**
+```
+REACT_APP_OPENAI_API_KEY=sk-your-actual-openai-api-key-here
+```
 
 ## Contributing
 

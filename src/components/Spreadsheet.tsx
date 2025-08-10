@@ -5,6 +5,8 @@ import TableSidebar from './TableSidebar'
 import TableHeader from './TableHeader'
 import DataTable from './DataTable'
 import { Sun, Moon } from 'lucide-react'
+import { queryChatGPT, ProcessedResponse } from '../services/chatgpt'
+import { exportTableToExcel } from '../lib/excel-export'
 
 const INITIAL_COLUMNS: Column[] = [
   { id: 'company', name: 'Company', dataType: 'text', width: 200, isVisible: true },
@@ -110,13 +112,26 @@ export default function Spreadsheet() {
 
   const handleAddTable = useCallback(() => {
     const newTableId = `table-${Date.now()}`
+    const initialRowId = `row-${Date.now()}`
+    
+    const initialColumns: Column[] = [
+      { id: 'column-1', name: 'Column 1', dataType: 'text', width: 200, isVisible: true }
+    ]
+    
+    // Create initial row with empty cells for each column
+    const initialRow = initialColumns.map(column => ({
+      id: column.id,
+      value: '',
+      isEditing: false
+    }))
+    
     const newTable: Table = {
       id: newTableId,
       name: 'Untitled Table',
-      columns: [
-        { id: 'column-1', name: 'Column 1', dataType: 'text', width: 200, isVisible: true }
-      ],
-      rows: {},
+      columns: initialColumns,
+      rows: {
+        [initialRowId]: initialRow
+      },
       selectedRows: [],
       createdAt: new Date(),
       updatedAt: new Date()
@@ -165,9 +180,20 @@ export default function Spreadsheet() {
   const handleCellChange = useCallback((rowId: string, columnId: string, value: string) => {
     if (!data.currentTableId) return
 
+    console.log('Changing cell:', { rowId, columnId, value })
+
     setData(prev => {
       const currentTable = prev.tables[data.currentTableId!]
       if (!currentTable) return prev
+
+      console.log('Current table rows:', currentTable.rows)
+      console.log('Existing row:', currentTable.rows[rowId])
+
+      const updatedRow = currentTable.rows[rowId]?.map((cell: Cell) =>
+        cell.id === columnId ? { ...cell, value } : cell
+      ) || [{ id: columnId, value, isEditing: false }]
+
+      console.log('Updated row:', updatedRow)
 
       return {
         ...prev,
@@ -177,9 +203,7 @@ export default function Spreadsheet() {
             ...currentTable,
             rows: {
               ...currentTable.rows,
-              [rowId]: currentTable.rows[rowId]?.map((cell: Cell) =>
-                cell.id === columnId ? { ...cell, value } : cell
-              ) || [{ id: columnId, value, isEditing: false }]
+              [rowId]: updatedRow
             },
             updatedAt: new Date()
           }
@@ -231,16 +255,17 @@ export default function Spreadsheet() {
   }, [data.currentTableId])
 
   const handleAddColumn = useCallback(() => {
-    if (!data.currentTableId) return
+    if (!data.currentTableId) return ''
+
+    const newColumnId = `column-${Date.now()}`
 
     setData(prev => {
       const currentTable = prev.tables[data.currentTableId!]
       if (!currentTable) return prev
 
-      const newColumnId = `column-${Date.now()}`
       const newColumn: Column = {
         id: newColumnId,
-        name: `Column ${currentTable.columns.length + 1}`,
+        name: '', // Start with empty name
         dataType: 'text',
         width: 200,
         isVisible: true
@@ -264,6 +289,8 @@ export default function Spreadsheet() {
         }
       }
     })
+
+    return newColumnId
   }, [data.currentTableId])
 
   const handleAddRow = useCallback(() => {
@@ -324,14 +351,119 @@ export default function Spreadsheet() {
     })
   }, [data.currentTableId])
 
-  const handleRunTable = useCallback(() => {
-    console.log('Running table:', currentTable?.name)
-    // Add your table execution logic here
-  }, [currentTable])
+  const [isRunning, setIsRunning] = useState(false)
+  const [runningProgress, setRunningProgress] = useState<{ current: number; total: number } | null>(null)
+
+  const handleRunTable = useCallback(async () => {
+    if (!currentTable || isRunning) return
+
+    setIsRunning(true)
+    setRunningProgress({ current: 0, total: 0 })
+
+    try {
+      const rowIds = Object.keys(currentTable.rows)
+      const columnsToProcess = currentTable.columns.slice(1) // Skip first column (context)
+      
+      setRunningProgress({ current: 0, total: rowIds.length * columnsToProcess.length })
+
+      for (let rowIndex = 0; rowIndex < rowIds.length; rowIndex++) {
+        const rowId = rowIds[rowIndex]
+        const contextCell = currentTable.rows[rowId]?.find(cell => cell.id === currentTable.columns[0].id)
+        const context = contextCell?.value || ''
+
+        if (!context) continue
+
+        for (let colIndex = 1; colIndex < currentTable.columns.length; colIndex++) {
+          const column = currentTable.columns[colIndex]
+          const question = column.name
+
+          try {
+            const response = await queryChatGPT(context, question)
+            
+            setData(prev => {
+              const currentTableData = prev.tables[data.currentTableId!]
+              if (!currentTableData) return prev
+
+              return {
+                ...prev,
+                tables: {
+                  ...prev.tables,
+                  [data.currentTableId!]: {
+                    ...currentTableData,
+                    rows: {
+                      ...currentTableData.rows,
+                      [rowId]: currentTableData.rows[rowId].map(cell =>
+                        cell.id === column.id ? { 
+                          ...cell, 
+                          value: response.text, 
+                          source: 'AI',
+                          references: response.references
+                        } : cell
+                      )
+                    },
+                    updatedAt: new Date()
+                  }
+                }
+              }
+            })
+
+            setRunningProgress(prev => prev ? { 
+              current: prev.current + 1, 
+              total: prev.total 
+            } : null)
+
+          } catch (error) {
+            console.error(`Error processing row ${rowId}, column ${column.id}:`, error)
+            
+            // Set error message in cell
+            setData(prev => {
+              const currentTableData = prev.tables[data.currentTableId!]
+              if (!currentTableData) return prev
+
+              return {
+                ...prev,
+                tables: {
+                  ...prev.tables,
+                  [data.currentTableId!]: {
+                    ...currentTableData,
+                    rows: {
+                      ...currentTableData.rows,
+                      [rowId]: currentTableData.rows[rowId].map(cell =>
+                        cell.id === column.id ? { ...cell, value: 'Error: Unable to generate response', source: 'Error' } : cell
+                      )
+                    },
+                    updatedAt: new Date()
+                  }
+                }
+              }
+            })
+
+            setRunningProgress(prev => prev ? { 
+              current: prev.current + 1, 
+              total: prev.total 
+            } : null)
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Error running table:', error)
+    } finally {
+      setIsRunning(false)
+      setRunningProgress(null)
+    }
+  }, [currentTable, isRunning, data.currentTableId])
 
   const handleSchedule = useCallback(() => {
     console.log('Scheduling table:', currentTable?.name)
     // Add your scheduling logic here
+  }, [currentTable])
+
+  const handleExportExcel = useCallback(() => {
+    if (currentTable) {
+      exportTableToExcel(currentTable)
+    } else {
+      console.warn('No table selected for export')
+    }
   }, [currentTable])
 
   return (
@@ -339,7 +471,7 @@ export default function Spreadsheet() {
       {/* Top Header */}
       <div className="border-b border-border bg-card">
         <div className="flex items-center justify-between p-4">
-          <h1 className="text-2xl font-bold text-foreground">Data Tables</h1>
+          <h1 className="text-2xl font-bold text-foreground">Slates</h1>
           
           <div className="flex items-center space-x-2">
             <button
@@ -373,6 +505,9 @@ export default function Spreadsheet() {
             onAddRows={handleAddRow}
             onAddColumn={handleAddColumn}
             onSchedule={handleSchedule}
+            onExportExcel={handleExportExcel}
+            isRunning={isRunning}
+            runningProgress={runningProgress}
           />
 
           {/* Data Table */}
@@ -386,6 +521,7 @@ export default function Spreadsheet() {
             selectedCell={data.selectedCell}
             onCellSelect={handleCellSelect}
             onColumnNameChange={handleColumnNameChange}
+            isRunning={isRunning}
           />
         </div>
       </div>

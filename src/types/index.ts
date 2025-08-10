@@ -5,6 +5,7 @@ export interface Cell {
   isEditing: boolean
   dataType?: 'text' | 'number' | 'currency' | 'percentage' | 'boolean'
   source?: string
+  references?: string[]
 }
 
 export interface Column {
