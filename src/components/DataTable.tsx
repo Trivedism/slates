@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react'
+import React, { useState, useCallback, useRef, useEffect } from 'react'
 import { Table, Cell, Column } from '../types'
 import { cn } from '../lib/utils'
 import { 
@@ -23,6 +23,7 @@ interface DataTableProps {
   selectedCell: string | null
   onCellSelect: (cellId: string) => void
   onColumnNameChange: (columnId: string, newName: string) => void
+  onColumnDataTypeChange: (columnId: string, newDataType: 'text' | 'number' | 'currency' | 'percentage' | 'boolean') => void
   isRunning?: boolean
 }
 
@@ -41,6 +42,77 @@ const getDataTypeIcon = (dataType: string) => {
     default:
       return <Type className="w-3 h-3" />
   }
+}
+
+const getDataTypeLabel = (dataType: string) => {
+  switch (dataType) {
+    case 'text':
+      return 'Text'
+    case 'currency':
+      return 'Currency'
+    case 'percentage':
+      return 'Percentage'
+    case 'number':
+      return 'Number'
+    case 'boolean':
+      return 'Boolean'
+    default:
+      return 'Text'
+  }
+}
+
+const DataTypeDropdown = ({ 
+  column, 
+  isOpen, 
+  onToggle, 
+  onSelect 
+}: { 
+  column: Column
+  isOpen: boolean
+  onToggle: () => void
+  onSelect: (dataType: 'text' | 'number' | 'currency' | 'percentage' | 'boolean') => void
+}) => {
+  const dataTypes: Array<'text' | 'number' | 'currency' | 'percentage' | 'boolean'> = [
+    'text', 'number', 'currency', 'percentage', 'boolean'
+  ]
+
+  return (
+    <div className="relative data-type-dropdown">
+      <button
+        onClick={onToggle}
+        className="flex items-center space-x-1 p-1 rounded hover:bg-accent/50 transition-colors"
+        title={`Change data type (currently ${getDataTypeLabel(column.dataType)})`}
+      >
+        {getDataTypeIcon(column.dataType)}
+        <ChevronDown className="w-2 h-2" />
+      </button>
+      
+      {isOpen && (
+        <div className="absolute top-full left-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg z-50 min-w-[120px]">
+          <div className="py-1">
+            {dataTypes.map((dataType) => (
+              <button
+                key={dataType}
+                onClick={() => {
+                  onSelect(dataType)
+                  onToggle()
+                }}
+                className={cn(
+                  "w-full px-3 py-2 text-left text-sm flex items-center space-x-2",
+                  dataType === column.dataType
+                    ? "bg-primary text-primary-foreground"
+                    : "text-gray-700 hover:bg-gray-100"
+                )}
+              >
+                {getDataTypeIcon(dataType)}
+                <span>{getDataTypeLabel(dataType)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 const formatCellValue = (cell: Cell, column: Column) => {
@@ -70,13 +142,30 @@ export default function DataTable({
   selectedCell,
   onCellSelect,
   onColumnNameChange,
+  onColumnDataTypeChange,
   isRunning = false
 }: DataTableProps) {
   const [editingCell, setEditingCell] = useState<string | null>(null)
   const [editingValue, setEditingValue] = useState('')
   const [editingColumn, setEditingColumn] = useState<string | null>(null)
   const [editingColumnName, setEditingColumnName] = useState('')
+  const [showDataTypeDropdown, setShowDataTypeDropdown] = useState<string | null>(null)
   const tableRef = useRef<HTMLDivElement>(null)
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      const target = event.target as Element
+      if (showDataTypeDropdown && !target.closest('.data-type-dropdown')) {
+        setShowDataTypeDropdown(null)
+      }
+    }
+
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+    }
+  }, [showDataTypeDropdown])
 
   if (!table) {
     return (
@@ -325,7 +414,12 @@ export default function DataTable({
                 style={{ width: columnWidth, minWidth: columnWidth }}
               >
               <div className="flex items-center space-x-1">
-                {getDataTypeIcon(column.dataType)}
+                <DataTypeDropdown
+                  column={column}
+                  isOpen={showDataTypeDropdown === column.id}
+                  onToggle={() => setShowDataTypeDropdown(showDataTypeDropdown === column.id ? null : column.id)}
+                  onSelect={(newDataType) => onColumnDataTypeChange(column.id, newDataType)}
+                />
                 {editingColumn === column.id ? (
                   <input
                     type="text"

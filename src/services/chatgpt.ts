@@ -115,11 +115,24 @@ function processUrlsToReferences(text: string): ProcessedResponse {
 
 // For real implementation, you would use this function:
 
-export async function queryChatGPT(context: string, question: string): Promise<ProcessedResponse> {
+export async function queryChatGPT(context: string, question: string, dataType?: 'text' | 'number' | 'currency' | 'percentage' | 'boolean'): Promise<ProcessedResponse> {
   const API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
   
   if (!API_KEY) {
     throw new Error('OpenAI API key not found. Please set VITE_OPENAI_API_KEY in your .env.local file.');
+  }
+
+  // Create system message based on data type
+  let systemMessage = "You are finance researcher that provides accurate information based on the given context. Provide concise, factual responses in less than 100 words. If the question is not related to the context, say 'I don't know'."
+  
+  if (dataType === 'percentage') {
+    systemMessage += " IMPORTANT: For percentage questions, return ONLY a number between 0-100 without any text, symbols, or explanations. Just the number."
+  } else if (dataType === 'number') {
+    systemMessage += " If the question can be answered with a single number, just return the number without any text or symbols."
+  } else if (dataType === 'currency') {
+    systemMessage += " If the question asks for monetary values, return only the number without currency symbols or text."
+  } else if (dataType === 'boolean') {
+    systemMessage += " If the question can be answered with Yes/No, return only 'Yes' or 'No' without any additional text."
   }
 
   const jsonBody = {
@@ -128,7 +141,7 @@ export async function queryChatGPT(context: string, question: string): Promise<P
     messages: [
       {
         role: "system",
-        content: "You are finance researcher that provides accurate information based on the given context. Provide concise, factual responses in less than 100 words. If the question is not related to the context, say 'I don't know'. If the question can be answered within a single number or two, just return the number."
+        content: systemMessage
       },
       {
         role: "user",
@@ -154,7 +167,39 @@ export async function queryChatGPT(context: string, question: string): Promise<P
   console.log(response);
   
       const data: ChatGPTResponse = await response.json();
-    const rawContent = data.choices[0]?.message?.content || 'No response generated';
+    let rawContent = data.choices[0]?.message?.content || 'No response generated';
+    
+    // Clean up response based on data type
+    if (dataType === 'percentage') {
+      // Extract only numbers from percentage responses
+      const numberMatch = rawContent.match(/\d+(?:\.\d+)?/)
+      if (numberMatch) {
+        const number = parseFloat(numberMatch[0])
+        if (number >= 0 && number <= 100) {
+          rawContent = number.toString()
+        }
+      }
+    } else if (dataType === 'number') {
+      // Extract only numbers from numeric responses
+      const numberMatch = rawContent.match(/\d+(?:\.\d+)?/)
+      if (numberMatch) {
+        rawContent = numberMatch[0]
+      }
+    } else if (dataType === 'currency') {
+      // Extract only numbers from currency responses
+      const numberMatch = rawContent.match(/\d+(?:,\d{3})*(?:\.\d+)?/)
+      if (numberMatch) {
+        rawContent = numberMatch[0].replace(/,/g, '')
+      }
+    } else if (dataType === 'boolean') {
+      // Clean up boolean responses
+      const lowerContent = rawContent.toLowerCase()
+      if (lowerContent.includes('yes') || lowerContent.includes('true')) {
+        rawContent = 'Yes'
+      } else if (lowerContent.includes('no') || lowerContent.includes('false')) {
+        rawContent = 'No'
+      }
+    }
     
     // Process the content to convert URLs to numbered references
     return processUrlsToReferences(rawContent);

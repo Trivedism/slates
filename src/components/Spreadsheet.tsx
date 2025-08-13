@@ -378,7 +378,7 @@ export default function Spreadsheet() {
           const question = column.name
 
           try {
-            const response = await queryChatGPT(context, question)
+            const response = await queryChatGPT(context, question, column.dataType)
             
             setData(prev => {
               const currentTableData = prev.tables[data.currentTableId!]
@@ -466,6 +466,29 @@ export default function Spreadsheet() {
     }
   }, [currentTable])
 
+  const handleColumnDataTypeChange = useCallback((columnId: string, newDataType: 'text' | 'number' | 'currency' | 'percentage' | 'boolean') => {
+    if (!currentTable) return
+
+    setData(prev => {
+      const currentTableData = prev.tables[data.currentTableId!]
+      if (!currentTableData) return prev
+
+      return {
+        ...prev,
+        tables: {
+          ...prev.tables,
+          [data.currentTableId!]: {
+            ...currentTableData,
+            columns: currentTableData.columns.map(col =>
+              col.id === columnId ? { ...col, dataType: newDataType } : col
+            ),
+            updatedAt: new Date()
+          }
+        }
+      }
+    })
+  }, [currentTable, data.currentTableId])
+
   return (
     <div className="h-screen flex flex-col bg-background">
       {/* Top Header */}
@@ -521,6 +544,7 @@ export default function Spreadsheet() {
             selectedCell={data.selectedCell}
             onCellSelect={handleCellSelect}
             onColumnNameChange={handleColumnNameChange}
+            onColumnDataTypeChange={handleColumnDataTypeChange}
             isRunning={isRunning}
           />
         </div>
